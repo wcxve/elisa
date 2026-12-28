@@ -1097,6 +1097,58 @@ def test_preserve_grouping_recomputes_ratio():
     np.testing.assert_array_equal(data.grouping, grouping)
 
 
+@pytest.mark.parametrize('type_ii', [False, True], ids=['type-I', 'type-II'])
+@pytest.mark.parametrize(
+    ('field', 'value', 'stat_err'),
+    [('COUNTS', 100.0, 3.0), ('RATE', 10.0, 0.3), ('RATES', 10.0, 0.3)],
+)
+@pytest.mark.parametrize(
+    ('sys_err_source', 'expected'),
+    [
+        ('column', [3.0, 5.0]),
+        ('header', [5.0, 5.0]),
+        ('absent', [3.0, 3.0]),
+    ],
+)
+def test_ogip_systematic_errors(
+    tmp_path, type_ii, field, value, stat_err, sys_err_source, expected
+):
+    def column(name, values):
+        if type_ii:
+            return fits.Column(name=name, format='2D', array=[values])
+        return fits.Column(name=name, format='D', array=values)
+
+    columns = [
+        column(field, [value, value]),
+        column('STAT_ERR', [stat_err, stat_err]),
+    ]
+    if sys_err_source == 'column':
+        columns.append(column('SYS_ERR', [0.0, 0.04]))
+    hdu = fits.BinTableHDU.from_columns(columns, name='SPECTRUM')
+    hdu.header.update(
+        POISSERR=False, EXPOSURE=10.0, DETCHANS=2, HDUCLAS2='NET'
+    )
+    if sys_err_source == 'header':
+        hdu.header['SYS_ERR'] = 0.04
+    path = tmp_path / 'spec.pha'
+    hdu.writeto(path)
+
+    spectrum = Spectrum(f'{path}{{1}}' if type_ii else str(path))
+    np.testing.assert_allclose(spectrum.counts, [100.0, 100.0])
+    np.testing.assert_allclose(spectrum.errors, expected, rtol=1e-12)
+
+
+def test_ogip_poisson_ignores_systematic_errors(tmp_path):
+    path = tmp_path / 'spec.pha'
+    _write_vector_scale_spectrum(path)
+    fits.setval(path, 'SYS_ERR', value=0.04, ext=1)
+
+    with pytest.warns(Warning, match='systematic errors are ignored') as w:
+        spectrum = Spectrum(str(path))
+    assert len(w) == 1
+    np.testing.assert_allclose(spectrum.errors, np.sqrt(spectrum.counts))
+
+
 @pytest.mark.parametrize(
     ('hduclas2', 'expected_net'),
     [('NET', True), ('TOTAL', False), ('', False)],

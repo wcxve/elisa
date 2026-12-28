@@ -1087,7 +1087,7 @@ class SpectrumData:
     counts : array-like
         Spectrum counts in each measuring channel.
     errors : array-like
-        Uncertainty of spectrum counts.
+        Uncertainty of spectrum counts before applying `sys_errors`.
     poisson : bool
         Whether spectrum data follows counting statistics.
     exposure : float
@@ -1117,8 +1117,9 @@ class SpectrumData:
         averaging. If omitted, ELISA infers it from the counts and treats any
         spectrum containing negative channels as a NET spectrum.
     sys_errors : float or array-like, optional
-        Systematic errors. If scalar, it will be applied to all channels.
-        The default is 0.0.
+        Fractional systematic errors, applied to all channels if scalar.
+        For non-Poisson data, ``sys_errors * counts`` is added in quadrature
+        to `errors`. Ignored for Poisson data. The default is 0.0.
     zero_errors_warning : bool, optional
         Whether to warn about zero errors when `poisson` is False.
         The default is True.
