@@ -1115,7 +1115,7 @@ def test_ogip_systematic_errors(
 ):
     def column(name, values):
         if type_ii:
-            return fits.Column(name=name, format='2D', array=[values])
+            return fits.Column(name=name, format='2D', array=[[1, 1], values])
         return fits.Column(name=name, format='D', array=values)
 
     columns = [
@@ -1130,10 +1130,15 @@ def test_ogip_systematic_errors(
     )
     if sys_err_source == 'header':
         hdu.header['SYS_ERR'] = 0.04
+    if type_ii:
+        hdu.header['HDUCLAS4'] = 'TYPE:II'
     path = tmp_path / 'spec.pha'
     hdu.writeto(path)
 
-    spectrum = Spectrum(f'{path}{{1}}' if type_ii else str(path))
+    if type_ii:
+        with pytest.raises(ValueError, match='row id must be provided'):
+            Spectrum(str(path))
+    spectrum = Spectrum(f'{path}{{2}}' if type_ii else str(path))
     np.testing.assert_allclose(spectrum.counts, [100.0, 100.0])
     np.testing.assert_allclose(spectrum.errors, expected, rtol=1e-12)
 
@@ -1147,6 +1152,73 @@ def test_ogip_poisson_ignores_systematic_errors(tmp_path):
         spectrum = Spectrum(str(path))
     assert len(w) == 1
     np.testing.assert_allclose(spectrum.errors, np.sqrt(spectrum.counts))
+
+
+@pytest.mark.parametrize(
+    ('stat_err', 'sys_err', 'message'),
+    [
+        (None, 0.04, 'STAT_ERR'),
+        (-3.0, 0.04, 'negative statistical errors'),
+        (3.0, -0.04, 'systematic errors < 0'),
+    ],
+)
+def test_ogip_invalid_errors(tmp_path, stat_err, sys_err, message):
+    columns = [fits.Column(name='COUNTS', format='D', array=[100.0])]
+    if stat_err is not None:
+        columns.append(
+            fits.Column(name='STAT_ERR', format='D', array=[stat_err])
+        )
+    hdu = fits.BinTableHDU.from_columns(columns, name='SPECTRUM')
+    hdu.header.update(POISSERR=False, EXPOSURE=10.0, SYS_ERR=sys_err)
+    path = tmp_path / 'spec.pha'
+    hdu.writeto(path)
+    with pytest.raises(ValueError, match=message):
+        Spectrum(str(path))
+
+
+def test_ogip_source_and_background_systematic_errors(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        ogip_mod,
+        'Response',
+        lambda respfile, ancrfile, sparse: _make_dummy_response(2),
+    )
+    source = fits.BinTableHDU.from_columns(
+        [
+            fits.Column(name='COUNTS', format='D', array=[100, 200]),
+            fits.Column(name='STAT_ERR', format='D', array=[3, 6]),
+        ],
+        name='SPECTRUM',
+    )
+    source.header.update(
+        EXPOSURE=10.0, SYS_ERR=0.04, RESPFILE='dummy.rsp', BACKFILE='back.pha'
+    )
+    source.writeto('source.pha')
+    background = fits.BinTableHDU.from_columns(
+        [
+            fits.Column(name='COUNTS', format='D', array=[50, 100]),
+            fits.Column(name='STAT_ERR', format='D', array=[3, 3]),
+            fits.Column(name='SYS_ERR', format='D', array=[0.08, 0.0]),
+        ],
+        name='SPECTRUM',
+    )
+    background.header['EXPOSURE'] = 20.0
+    background.writeto('back.pha')
+
+    # Both spectra omit POISSERR and require an explicit error model.
+    kwargs = {'name': 'test', 'erange': [(1.0, 3.0)], 'specfile': 'source.pha'}
+    with pytest.raises(
+        ogip_mod.PoissonFlagNotFoundError, match='spec_poisson'
+    ):
+        Data(**kwargs)
+    with pytest.raises(
+        ogip_mod.PoissonFlagNotFoundError, match='back_poisson'
+    ):
+        Data(**kwargs, spec_poisson=False)
+    data = Data(**kwargs, spec_poisson=False, back_poisson=False)
+    np.testing.assert_allclose(data.spec_errors, [5, 10])
+    np.testing.assert_allclose(data.back_errors, [5, 3])
+    np.testing.assert_allclose(data.net_errors, np.hypot([5, 10], [2.5, 1.5]))
 
 
 @pytest.mark.parametrize(
