@@ -64,7 +64,8 @@ docs = [
     "jupyter",
     "jupyterlab_widgets",
     "sphinx>=7.4.0",
-    "sphinx-autodoc-typehints",
+    # 3.14+ calls __module__.startswith on generated methods with no module.
+    "sphinx-autodoc-typehints<3.14",
     "sphinx-codeautolink",
     "sphinx-copybutton",
     "sphinx-design",
