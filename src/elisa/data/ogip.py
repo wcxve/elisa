@@ -363,12 +363,8 @@ class Spectrum(SpectrumData):
                         stacklevel=3,
                     )
 
-        # get fractional systematic error of counts
-        sys_err = get_field('SYS_ERR', 0)
-        if np.shape(sys_err) == ():
-            sys_err = np.zeros(len(counts))
-        else:
-            sys_err = np.array(sys_err, dtype=np.float64, order='C')
+        # SpectrumData combines the fractional SYS_ERR with STAT_ERR.
+        sys_err = np.asarray(get_field('SYS_ERR', 0.0), dtype=np.float64)
 
         # get quality flag
         quality = get_field('QUALITY', 0)
@@ -395,6 +391,14 @@ class Spectrum(SpectrumData):
                     Warning,
                     stacklevel=3,
                 )
+
+            if np.any(sys_err > 0.0):
+                warnings.warn(
+                    'systematic errors are ignored for Poisson spectrum '
+                    f'{specfile}',
+                    Warning,
+                    stacklevel=3,
+                )
         else:
             # check if statistical errors are positive
             if np.any(stat_err < 0.0):
@@ -416,21 +420,6 @@ class Spectrum(SpectrumData):
                 raise ValueError(
                     f'spectrum {specfile} has systematic errors < 0'
                 )
-
-        # total error of counts
-        if not poisson:
-            stat_var = np.square(stat_err)
-            sys_var = np.square(sys_err * counts)
-            errors = np.sqrt(stat_var + sys_var)
-        else:
-            if np.any(sys_err > 0.0):
-                warnings.warn(
-                    'systematic errors are ignored for Poisson spectrum '
-                    f'{specfile}',
-                    Warning,
-                    stacklevel=3,
-                )
-            errors = stat_err
 
         # search name in header
         excluded_name = ('', 'none', 'unknown')
@@ -485,7 +474,7 @@ class Spectrum(SpectrumData):
 
         super().__init__(
             counts=counts,
-            errors=errors,
+            errors=stat_err,
             poisson=poisson,
             exposure=exposure,
             quality=quality,
